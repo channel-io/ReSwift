@@ -19,7 +19,7 @@ open class Store<State>: StoreType {
 
     private(set) public var state: State! {
         didSet {
-            guard canEmitNewState else { return }
+            guard canEmitNewState.value else { return }
           
             subscriptions.forEach {
                 if $0.subscriber == nil {
@@ -37,7 +37,8 @@ open class Store<State>: StoreType {
 
     var subscriptions: Set<SubscriptionType> = []
   
-    private var canEmitNewState: Bool = true
+    private var canEmitNewState = Synchronized<Bool>(true)
+    private var isDispatching = Synchronized<Bool>(false)
 
     /// Indicates if new subscriptions attempt to apply `skipRepeats`
     /// by default.
@@ -158,7 +159,18 @@ open class Store<State>: StoreType {
 
     // swiftlint:disable:next identifier_name
     open func _defaultDispatch(action: Action) {
+        guard !isDispatching.value else {
+            raiseFatalError(
+                "ReSwift:ConcurrentMutationError- Action has been dispatched while" +
+                " a previous action is being processed. A reducer" +
+                " is dispatching an action, or ReSwift is used in a concurrent context" +
+                " (e.g. from multiple threads). Action: \(action)"
+            )
+        }
+        
+        isDispatching.value { $0 = true }
         let newState = reducer(action, state)
+        isDispatching.value { $0 = false }
         state = newState
     }
 
@@ -167,9 +179,9 @@ open class Store<State>: StoreType {
     }
   
     open func batchDispatch(_ actions: [Action]) {
-      canEmitNewState = false
+      canEmitNewState.value { $0 = false }
       actions.forEach { self.dispatch($0) }
-      canEmitNewState = true
+      canEmitNewState.value { $0 = true }
       
       let newState = state
       state = newState
